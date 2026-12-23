@@ -1,0 +1,13 @@
+# Lokale Builds und Testläufe
+/FactorioMonitor.exe
+/MonitorTests.exe
+/tests/run-*/
+
+# Persönliche Notizen, Messungen und Spielprotokolle
+/HANDOFF.md
+Messungen/
+Messwerte.csv
+Steam-UDP.csv
+Ereignisse.txt
+Bericht.txt
+factorio-*.log
