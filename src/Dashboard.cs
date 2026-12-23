@@ -14,7 +14,8 @@ namespace Fabrik
     {
         private readonly Recorder r;
         private readonly Timer timer = new Timer { Interval=350 };
-        private readonly Button mark, folder, sensor;
+        private readonly Button mark, folder, sensor, connect;
+        private Pairing pair;
         private bool hotkey;
         private int rev=-1;
         private string status="";
@@ -30,7 +31,7 @@ namespace Fabrik
             r=recorder;
             AutoScaleMode=AutoScaleMode.None;
             using (var gfx=CreateGraphics()) scale=Math.Min(gfx.DpiX/96f,1.8f);
-            Text="Factorio  /  Verbindungsmonitor";
+            Text="Factognose  "+Updates.Current.ToString(3)+"  /  Factorio-Verbindungsmonitor";
             BackColor=bg;
             DoubleBuffered=true;
             ResizeRedraw=true;
@@ -62,6 +63,7 @@ namespace Fabrik
                 }
                 catch (IOException) { MessageBox.Show("Bericht wird gerade aktualisiert."); }
             });
+            connect=ButtonFor("PC verbinden",mint,bg,(o,e)=>PairDialog());
             LayoutButtons();
             Resize+=(o,e)=>LayoutButtons();
             Shown+=(o,e)=>{
@@ -75,10 +77,10 @@ namespace Fabrik
             timer.Tick+=(o,e)=>{
                 if (WindowState==FormWindowState.Minimized) return;
                 sensor.Text=r.Link.Started ? "Bericht ansehen" : "Spiel-UDP aktivieren";
-                if (r.Revision!=rev || status!=r.Link.State)
+                if (pair!=null || r.Revision!=rev || status!=r.Link.State)
                 { rev=r.Revision; status=r.Link.State; Invalidate(); }
             };
-            FormClosed+=(o,e)=>{ timer.Stop(); if (hotkey) UnregisterHotKey(Handle,KeyId); timer.Dispose(); };
+            FormClosed+=(o,e)=>{ pair?.Dispose(); timer.Stop(); if (hotkey) UnregisterHotKey(Handle,KeyId); timer.Dispose(); };
         }
         protected override void WndProc(ref Message m)
         {
@@ -98,12 +100,62 @@ namespace Fabrik
         private void LayoutButtons()
         {
             int w=ClientSize.Width;
+            connect.SetBounds(w-(int)(177*scale),ClientSize.Height-(int)(46*scale),(int)(155*scale),(int)(35*scale));
             int edge=w-(int)(22*scale);
             foreach (var b in new[]{mark,folder,sensor})
             {
                 int width=(int)((b==mark?200:b==folder?120:180)*scale);
                 b.SetBounds(edge-width,(int)(19*scale),width,(int)(36*scale));
                 edge-=width+(int)(9*scale);
+            }
+        }
+
+        private void PairDialog()
+        {
+            using(var f=new Form{ Text="Factognose  /  Zwei PCs",BackColor=bg,ForeColor=white,
+                Font=new Font("Segoe UI",10f),ClientSize=new Size(525,303),AutoScaleMode=AutoScaleMode.Dpi,
+                FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,
+                MaximizeBox=false,MinimizeBox=false })
+            {
+                var heading=new Label{Text=pair==null?"Messungen verbinden":pair.Master?"Masteranalyse auf diesem PC":"Freigabe an den Master",
+                    Font=new Font("Segoe UI",15f,FontStyle.Bold),Bounds=new Rectangle(22,16,480,38)};
+                var help=new Label{Bounds=new Rectangle(24,62,478,95),ForeColor=muted,
+                    Text="Als Master empfängst du Messwerte und speicherst den Vergleich lokal. Zum Beitreten Code einfügen. Mit „Freigeben“ sendest du Zeit, Spielrolle, UDP-Werte, Pings, CPU, Fehler und Markierungen dieser Sitzung verschlüsselt über Cloudflare an den Master."};
+                var input=new TextBox{Bounds=new Rectangle(24,163,334,32),Font=new Font("Consolas",13f),
+                    BackColor=surface,ForeColor=white,MaxLength=64};
+                var note=new Label{Bounds=new Rectangle(24,200,478,41),ForeColor=amber,
+                    Text="Der Code ist privat. Trennen oder Schließen beendet die Freigabe."};
+                var create=new Button{Bounds=new Rectangle(24,245,224,40),Text="Als Master starten",FlatStyle=FlatStyle.Flat,BackColor=line};
+                var join=new Button{Bounds=new Rectangle(260,245,240,40),Text="Beitreten und freigeben",FlatStyle=FlatStyle.Flat,BackColor=mint,ForeColor=bg};
+                var copy=new Button{Bounds=new Rectangle(369,160,130,34),Text="Kopieren",FlatStyle=FlatStyle.Flat,BackColor=line};
+                f.Controls.AddRange(new Control[]{heading,help,input,note,create,join,copy});
+                Action refresh=()=>{
+                    bool active=pair!=null;
+                    copy.Visible=active && pair.Master;
+                    input.ReadOnly=active;
+                    if(active){
+                        heading.Text=pair.Master?"Masteranalyse auf diesem PC":"Freigabe an den Master";
+                        help.Text=pair.Master?"Schicke den Code privat an deinen Mitspieler. Er wählt „PC verbinden“, fügt den Code ein und bestätigt die Freigabe. Der zeitliche Vergleich landet automatisch im Messordner.":"Deine Messwerte und Markierungen werden an den Master übertragen, sobald er verbunden ist. Beide Rechner zeichnen lokal weiter auf.";
+                        input.Text=pair.Master?pair.Invite.Code:"Freigabe aktiv";
+                        create.Text="Trennen"; join.Text="Fertig";
+                    }
+                    connect.Text=active?"Sitzung verwalten":"PC verbinden";
+                    Invalidate();
+                };
+                copy.Click+=(o,e)=>{try { Clipboard.SetText(input.Text); copy.Text="Kopiert"; }catch(ExternalException){input.SelectAll(); input.Focus();}};
+                create.Click+=(o,e)=>{
+                    if(pair!=null){pair.Dispose();pair=null;refresh();f.Close();return;}
+                    pair=new Pairing(r,true,new Invitation()); pair.Start(); refresh();
+                };
+                join.Click+=(o,e)=>{
+                    if(pair==null){
+                        try{pair=new Pairing(r,false,new Invitation(input.Text));pair.Start();refresh();}
+                        catch(FormatException){note.Text="Bitte den vollständigen 24-stelligen Einladungscode einfügen.";return;}
+                    }
+                    f.Close();
+                };
+                refresh();
+                f.ShowDialog(this);
             }
         }
 
@@ -152,7 +204,7 @@ namespace Fabrik
                     TextAt(g,values[i],x,101,col-13,25,i==0 && history.RxGaps>0?amber:white,true);
                     if (i==2) TextAt(g,t!=null?(t.ViaSteam?"Steam":"Factorio"):"PC gesamt",x+col-103,112,84,12,t!=null?mint:muted,false,true);
                 }
-                float plotHeight=Math.Max(196,h-464);
+                float plotHeight=Math.Max(155,h-484);
                 Box(g,surface,22,148,w-44,plotHeight);
                 TextAt(g,"Letzte 60 Sekunden",37,159,230,15,white,true);
                 TextAt(g,(s==null?"":s.Time.ToString("HH:mm:ss")+"    ·    ")+r.Link.State+"    ·    etwa 3 s verzögert",258,160,w-297,13,muted,false,true);
@@ -183,8 +235,11 @@ namespace Fabrik
                 TextAt(g,"Davor",24,y+54,114,13,muted,true);
                 TextAt(g,r.Previous,139,y+54,w-165,13,white);
                 TextAt(g,r.LogInfo,24,y+77,w-48,13,muted);
-                Box(g,line,22,h-35,w-44,1);
-                TextAt(g,r.Failure!=""?r.Failure:"Lokale Aufzeichnung   ·   CSV und Bericht im Messordner   ·   Fenster schließen zum Beenden",23,h-26,w-45,12,r.Failure!=""?red:muted);
+                Box(g,line,22,h-56,w-44,1);
+                TextAt(g,pair==null?"Lokale Messung":(pair.Master?"Master   ·   ":"Mitspieler   ·   ")+pair.State,23,h-47,w-220,14,pair==null?white:mint,true);
+                TextAt(g,pair==null?"Für den gemeinsamen Vergleich beide PCs per Einladungscode verbinden.":
+                    pair.Master?(pair.Comparison==""?"Vergleich startet nach der ersten gemeinsamen Messung.":pair.Comparison):
+                    "Freigabe an den Master aktiv   ·   Zum Beenden Sitzung trennen",23,h-25,w-220,12,muted);
             }
         }
         private void Plot(Graphics g,float w,float top,float height,History data)

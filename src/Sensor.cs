@@ -22,7 +22,7 @@ namespace Fabrik
     }
 
     // Beide Prozesse haben eigene Zähler. Die Steam-Zuordnung gilt ausschließlich
-    // für einen im Factorio-Log erkannten Beitritt über Steam.
+    // für einen im Factorio-Log erkannten Steam-Beitritt auf Client oder Host.
     internal sealed class SensorLink : IDisposable
     {
         internal readonly GameTraffic Trace = new GameTraffic();

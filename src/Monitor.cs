@@ -68,7 +68,7 @@ namespace Fabrik
                     "    /    Spiel " + log.Game + "    /    Sonstige " + log.Other + "       ·       Voriges Log " +
                     prev.Download + "  /  " + prev.Game + "  /  " + prev.Other;
                 State=s.Pid==0 ? "Warte auf Factorio" : s.InGame ?
-                    (s.Role=="Server" ? "Im Spiel  ·  Host" : "Im Spiel  ·  Client" + (src.Current.Steam ? " via Steam" : "")) :
+                    (s.Role=="Server" ? "Im Spiel  ·  Host" : "Im Spiel  ·  Client") + (s.SteamJoin ? " via Steam" : "") :
                     (s.Phase=="" ? "Factorio gestartet" : s.Phase);
                 Save(()=>archive?.Write(s));
                 if (Data.Total%10==1 || update)
@@ -148,6 +148,7 @@ namespace Fabrik
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
         [STAThread] public static void Main(string[] args)
         {
+            if (!Updates.Launch()) return;
             SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -160,6 +161,8 @@ namespace Fabrik
                 using (var recorder=new Recorder(folder))
                 using (var window=new Dashboard(recorder,true))
                 {
+                    if(args.Contains("--update-offline"))window.Text+="   ·   Update nicht verfügbar";
+                    if(args.Contains("--update-installed"))window.Text+="   ·   Aktualisiert";
                     EventHandler end=(o,e)=>recorder.Link.Trace.Dispose();
                     AppDomain.CurrentDomain.ProcessExit+=end;
                     try { Application.Run(window); }

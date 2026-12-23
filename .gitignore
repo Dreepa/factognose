@@ -2,6 +2,14 @@
 /FactorioMonitor.exe
 /MonitorTests.exe
 /tests/run-*/
+/dist/
+*.vorher
+*.exe.*.new
+Vergleich-*.csv
+Vergleich-*.txt
+/Vorschau-Testdaten.png
+.wrangler/
+node_modules/
 
 # Persönliche Notizen, Messungen und Spielprotokolle
 /HANDOFF.md

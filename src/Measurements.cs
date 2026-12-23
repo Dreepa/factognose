@@ -18,7 +18,8 @@ namespace Fabrik
         private string header = "";
         public LogStats Stats = new LogStats();
         public bool Ready;
-        public bool Steam;
+        private SteamSession session = new SteamSession();
+        public bool Steam { get { return session.ViaSteam; } }
         public string Date = "";
         public GameLog(string which) { path = Path.Combine(Folder, "factorio-" + which + ".log"); }
         public void Refresh(Action<string> notify)
@@ -37,7 +38,7 @@ namespace Fabrik
                         Stats = new LogStats();
                         header = key;
                         offset = 0;
-                        Steam = false;
+                        session = new SteamSession();
                         var date = System.Text.RegularExpressions.Regex.Match(key, @"\d{4}-\d\d-\d\d");
                         Date = date.Success ? date.Value : "";
                     }
@@ -60,9 +61,8 @@ namespace Fabrik
                             var str = Encoding.UTF8.GetString(line.ToArray()).TrimEnd('\r');
                             line.Clear();
                             completed = f.Position - count + i + 1;
-                            if (str.IndexOf(" Joining game ", StringComparison.Ordinal) >= 0)
-                                Steam = str.Contains("Joining game STEAM ID:");
                             string kind = Stats.Feed(str);
+                            session.Feed(str,Stats.Role,Stats.Phase,kind=="state");
                             if (notify == null || reset) continue;
                             if (kind == "state" && Stats.Phase == "InGame") notify("Factorio im Spiel");
                             if (kind == "transfer") notify("Karte geladen · " + Stats.Transfers[Stats.Transfers.Count - 1]);
@@ -250,7 +250,7 @@ namespace Fabrik
             {
                 s.Phase=Current.Stats.Phase;
                 s.Role=Current.Stats.Role;
-                s.SteamJoin=Current.Steam && s.Role=="Client" && s.InGame;
+                s.SteamJoin=Current.Steam && (s.InGame || s.Phase=="InGameSavingMap");
                 if (before==Current.Stats) s.Heartbeats=Math.Max(0,Current.Stats.Game-old);
             }
             return s;

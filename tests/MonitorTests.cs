@@ -66,6 +66,71 @@ namespace Fabrik
                     && x.Role==role && x.Transfers.SequenceEqual(transfers), "LogCheck real " + which + " expected " + map+"/"+game+"/"+other);
             }
         }
+        private static void SessionCheck()
+        {
+            var session = new SteamSession();
+
+            session.Feed(" Joining game STEAM ID:({1})", "Client", "InGame", false);
+            Check(session.ViaSteam, "SteamSessionClientSteam");
+
+            session.Feed(" Joining game 1.2.3.4", "Client", "InGame", false);
+            Check(!session.ViaSteam, "SteamSessionClientDirect");
+
+            session = new SteamSession();
+            session.Feed(" Joining game STEAM ID:({1})", "Client", "InGame", false);
+            session.Feed(string.Empty, "Client", "InGameSavingMap", true);
+            Check(session.ViaSteam, "SteamSessionClientKeepsThroughSaving");
+
+            session.Feed(string.Empty, "Client", "InGame", true);
+            Check(session.ViaSteam, "SteamSessionClientKeepsThroughInGame");
+
+            session.Feed(string.Empty, "Client", "Disconnected", true);
+            Check(!session.ViaSteam, "SteamSessionClientDisconnectedResets");
+
+            session = new SteamSession();
+            session.Feed(" 360.649 Info ServerRouter.cpp:467: Replying to connectionRequest for address(STEAM ID:({1})).", "Server", "InGame", false);
+            Check(session.ViaSteam, "SteamSessionHostSteamPeer");
+
+            session.Feed(string.Empty, "Server", "InGameSavingMap", true);
+            Check(session.ViaSteam, "SteamSessionHostKeepsThroughSaving");
+
+            session.Feed(string.Empty, "Server", "InGame", true);
+            Check(session.ViaSteam, "SteamSessionHostKeepsThroughInGame");
+
+            session.Feed(string.Empty, "Server", "CreatingGame", true);
+            Check(!session.ViaSteam, "SteamSessionHostCreatingGameClears");
+
+            session.Feed(" 360.649 Info ServerRouter.cpp:467: Replying to connectionRequest for address(STEAM ID:({1})).", "Server", "InGame", false);
+            Check(session.ViaSteam, "SteamSessionHostSteamPeerAfterCreatingGame");
+
+            session.Feed(string.Empty, "Server", "PreparedToHostGame", true);
+            Check(!session.ViaSteam, "SteamSessionHostPreparedToHostGameClears");
+
+            session = new SteamSession();
+            session.Feed(" 360.649 Info ServerRouter.cpp:467: Replying to connectionRequest for address 1.2.3.4:34197", "Server", "InGame", false);
+            Check(!session.ViaSteam, "SteamSessionHostDirectPeer");
+
+            session = new SteamSession();
+            session.Feed(" 360.649 Info ServerRouter.cpp:467: Replying to connectionRequest for address(STEAM ID:({1})).", "Server", "InGame", false);
+            session.Feed(string.Empty, "Server", "Disconnected", true);
+            Check(!session.ViaSteam, "SteamSessionHostDisconnectedResets");
+
+            session.Feed(" 360.649 Info ServerRouter.cpp:467: Replying to connectionRequest for address 1.2.3.4:34197", "Server", "InGame", false);
+            Check(!session.ViaSteam, "SteamSessionHostDirectAfterDisconnectNoStaleSteam");
+
+            session.Feed(string.Empty, "Server", "Closed", true);
+            Check(!session.ViaSteam, "SteamSessionHostClosedResets");
+
+            session = new SteamSession();
+            session.Feed(" 360.649 Info ServerRouter.cpp:467: Replying to connectionRequest for address(STEAM ID:({1})).", "Server", "InGame", false);
+            session.Feed(" Joining game 1.2.3.4", "Client", "InGame", false);
+            Check(!session.ViaSteam, "SteamSessionHostToClientDirectSwitch");
+
+            session = new SteamSession();
+            session.Feed(" Joining game STEAM ID:({1})", "Client", "InGame", false);
+            session.Feed(" 360.649 Info ServerRouter.cpp:467: Replying to connectionRequest for address 1.2.3.4:34197", "Server", "InGame", false);
+            Check(!session.ViaSteam, "SteamSessionClientToHostDirectSwitch");
+        }
         private static void CounterCheck()
         {
             var steam=new TrafficSlice { ViaSteam=true, Available=true };
@@ -159,11 +224,78 @@ namespace Fabrik
                 "no raw IDs, packets or profile paths");
             Console.WriteLine(lines[lines.Length-4]);
         }
+        private static void SecureLinkCheck()
+        {
+            var a=new Invitation();
+            var b=new Invitation(a.Code);
+            byte[] data={42,2,7};
+            var wire=a.Seal(data);
+            Check(a.Room==b.Room && b.Open(wire,wire.Length).SequenceEqual(data),"encrypted invitation roundtrip");
+            wire[5]^=1;
+            bool failed=false;
+            try { b.Open(wire,wire.Length); } catch(System.Security.Cryptography.CryptographicException){failed=true;}
+            Check(failed,"modified data rejected");
+            try{Updates.Verify("2.0.0.0 abc AA==",null);throw new Exception("unsigned");}
+            catch(System.Security.Cryptography.CryptographicException){Check(true,"invalid update rejected");}
+        }
+        private static void RelayTest(bool master)
+        {
+            string dir=Path.Combine("tests","run-pair-"+Guid.NewGuid().ToString("N"));
+            using(var recorder=new Recorder(dir))
+            using(var session=new Pairing(recorder,master,new Invitation(Console.ReadLine())))
+            {
+                session.Start();
+                for(int i=1;i<=38;i++){
+                    long t=Clock.Round(Clock.Ms);
+                    lock(recorder.Data){
+                        if(i==6)recorder.Data.Notify(t,"Hänger markiert",true);
+                        recorder.Data.Add(new Sample{ Ms=t,Phase="InGame",Role=master?"Client":"Server",Pid=1,Interval=500,
+                            Traffic=new TrafficSlice{Available=true,ViaSteam=true,Sent=30,Received=31,GapIn=177,GapOut=18}});
+                    }
+                    if(i%8==0)Console.WriteLine(session.State+" "+session.Comparison);
+                    Thread.Sleep(500);
+                }
+                if(master){
+                    Console.WriteLine(dir);
+                    var csv=File.ReadAllLines(Directory.GetFiles(dir,"Vergleich-*.csv").Single());
+                    Check(csv.Length>10 && csv.All(l=>l.Split(';').Length==40),"paired CSV schema");
+                    Check(csv.Skip(1).Any(l=>l.Split(';')[20]=="1" && l.Split(';')[4]=="2" && l.Split(';')[22]=="1"),"received host mark on client master");
+                    Check(session.Comparison.Contains("177 ms"),"live comparison on master");
+                    Check(File.ReadAllText(Directory.GetFiles(dir,"Vergleich-*.txt").Single()).Contains("Host sendet 18 ms, Client empfängt 177 ms"),"paired event report");
+                }else Check(session.State.StartsWith("Verbunden"),"guest connected");
+            }
+        }
         [STAThread] public static void Main(string[] args)
         {
             try
             {
+                if(args.Contains("--relay-master")||args.Contains("--relay-guest")){RelayTest(args.Contains("--relay-master"));return;}
+                if(args.Contains("--signed")){
+                    var manifest=File.ReadAllText("release/update.txt");
+                    var bytes=File.ReadAllBytes("release/FactorioMonitor.exe");
+                    Check(Updates.Verify(manifest,bytes)==Updates.Current,"signed release");
+                    bytes[bytes.Length-1]^=1;
+                    try{Updates.Verify(manifest,bytes);throw new Exception("altered file");}
+                    catch(System.Security.Cryptography.CryptographicException){Check(true,"modified EXE rejected");}
+                    return;
+                }
+                if(args.Contains("--download")){
+                    var bytes=Updates.Fetch(new Version(1,0,0,0));
+                    Check(bytes!=null && File.ReadAllBytes("dist/FactorioMonitor.exe").SequenceEqual(bytes),"signed GitHub download");
+                    Check(Updates.Fetch(Updates.Current)==null,"no reinstall");
+                    return;
+                }
+                if(args.Contains("--replace")){
+                    string self=Application.ExecutablePath;
+                    if(!Path.GetFileName(self).StartsWith("UpdateTest-"))throw new Exception("copy only");
+                    var content=File.ReadAllBytes("dist/FactorioMonitor.exe");
+                    Updates.Replace(self,content);
+                    Check(File.ReadAllBytes(self).SequenceEqual(content),"portable executable replaced during runtime");
+                    return;
+                }
+                SecureLinkCheck();
                 if (!args.Contains("--contract-only")) LogCheck();
+                SessionCheck();
                 CounterCheck();
                 SampleCheck(new History());
                 if (args.Contains("--preview")) Preview();
