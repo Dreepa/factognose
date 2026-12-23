@@ -1,7 +1,9 @@
 name: Portable Release
 on:
   push:
-    tags: ['v*.*.*.*']
+    branches: [main]
+    paths: ['release/update.txt', '.github/workflows/release.yml']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -17,8 +19,9 @@ jobs:
         run: |
           set -eu
           read -r version digest signature < release/update.txt
-          test "v$version" = "$GITHUB_REF_NAME"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(openssl dgst -sha256 -binary release/FactorioMonitor.exe | openssl base64 -A)" = "$digest"
-          gh release create "$GITHUB_REF_NAME" release/FactorioMonitor.exe release/update.txt \
-            --verify-tag --title "Factognose $version" \
+          if gh release view "v$version" >/dev/null 2>&1; then exit 0; fi
+          gh release create "v$version" release/FactorioMonitor.exe release/update.txt \
+            --target "$GITHUB_SHA" --title "Factognose $version" \
             --notes "Windows x64 · Nur FactorioMonitor.exe herunterladen und normal starten. Unter PC verbinden eine private Sitzung erstellen oder den Einladungscode einfügen. update.txt dient zur automatischen Signaturprüfung."
